@@ -404,6 +404,9 @@ module Ynl
       case op
       when 'max', 'min', 'min-len', 'max-len', 'exact-len'
         Models::Check.new(operation: op.dedup, value: build_value(value_literal)).freeze
+      when 'flags-mask'
+        flags = reference(@flags, value_literal, 'flags definition')
+        Models::Check.new(operation: op.dedup, value: flags).freeze
       when 'unterminated-ok'
         return nil
       else

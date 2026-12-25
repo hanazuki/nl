@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Parse `flags-mask` checks and link to the referenced flags in generated docs.
+- Document YNL attribute checks as kernel request constraints. Generated codecs
+  no longer enforce these constraints when encoding or decoding.
+
 ## v0.5.0 (2026-11-18)
 
 - Reserved fields declared as `pad` are no longer available as members of

@@ -27,3 +27,4 @@ attribute-sets:
       - { name: enum-value, type: u32, enum: enum-name }
       - { name: flag-values, type: u32, enum: enum-name, enum-as-flags: true }
       - { name: more-flag-values, type: u32, enum: enum-name, enum-as-flags: true }
+      - { name: masked-value, type: u32, checks: { flags-mask: flag-name } }
