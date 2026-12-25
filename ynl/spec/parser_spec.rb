@@ -61,6 +61,15 @@ RSpec.describe Ynl::Parser do
     end
   end
 
+  it 'resolves a flags-mask check to its flags definition' do
+    family = parse('enums_flags.yaml')
+    attribute = family.attribute_sets.fetch('attrs').attributes.find { it.name == 'masked-value' }
+    check = attribute.checks.first
+
+    expect(check.operation).to eq('flags-mask')
+    expect(check.value).to equal(family.flags.fetch('flag-name'))
+  end
+
   describe 'enum-as-flags attributes' do
     it 'retains whether each enum reference is interpreted as flags' do
       attributes = parse('enums_flags.yaml').attribute_sets.fetch('attrs').attributes
@@ -69,6 +78,7 @@ RSpec.describe Ynl::Parser do
         ['enum-value', false],
         ['flag-values', true],
         ['more-flag-values', true],
+        ['masked-value', false],
       ])
     end
 
