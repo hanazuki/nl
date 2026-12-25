@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Update kernel YNL specification from Linux 7.3.6.
+- Update kernel YNL specification from Linux 7.4.
 
 ## v0.5.0 (2026-11-18)
 
