@@ -532,8 +532,11 @@ RSpec.describe Ynl do
       expect(decoded).to have_attributes(prefix: 1, bytes: "\x02\x03\x04".b, suffix: 6)
       expect(decoded.inner).to eq(cls::Structs::Inner.new(0x0504))
       expect(generated.string).to include(
-        '::Nl::DataTypes::CheckedPayload.new(::Nl::DataTypes::Struct.new(Structs::Outer, consume_remaining: true), check:',
+        'datatype: ::Nl::DataTypes::Struct.new(Structs::Outer, consume_remaining: true)',
+        '# Request length is exactly `7` bytes.',
+        '@option args [Structs::Outer, Hash<Symbol, Object>] record Request length is exactly `7` bytes.',
       )
+      expect(generated.string.scan(/^\s*# Request length is exactly/).size).to eq(1)
       expect(generated.string).to include(
         '?record: (Structs::Outer | ::Hash[::Symbol, untyped])',
       )
@@ -653,7 +656,7 @@ RSpec.describe Ynl do
       expect(generated.string).to include('values: ::Array[::Integer]')
     end
 
-    it 'exposes definitions and uses them in attribute checks' do
+    it 'documents constant-backed limits while encoding and decoding values outside them' do
       path = Pathname(__dir__) + 'fixtures/constants.yaml'
       generated = StringIO.new
       path.open {|source| Ynl::Family.generate(source, generated) }
@@ -662,12 +665,30 @@ RSpec.describe Ynl do
       expect(cls::Constants::TEST_MAXIMUM_LENGTH).to eq 4
       expect(cls::Constants::DISPLAY_NAME).to eq 'a "quoted" value'
       expect(generated.string).to include(
-        'unless it.bytesize <= Constants::TEST_MAXIMUM_LENGTH',
+        'Request length is at most `4` ({Constants::TEST_MAXIMUM_LENGTH}) bytes.',
       )
-      expect do
-        attributes = cls::AttributeSets::Attrs.build_instance({ payload: '12345' })
-        attributes.encode(Nl::Encoder.new)
-      end.to raise_error(ArgumentError, 'Value "12345" is longer than maximum length 4')
+
+      attribute_set = cls::AttributeSets::Attrs
+      attributes = attribute_set.build_instance({ payload: '12345' })
+      encoder = Nl::Encoder.new
+      attributes.encode(encoder)
+      expect(attribute_set.decode(Nl::Decoder.new(encoder.buffer)).payload).to eq('12345')
+    end
+
+    it 'links to the permitted flags while encoding and decoding other bits' do
+      path = Pathname(__dir__) + 'fixtures/enums_flags.yaml'
+      generated = StringIO.new
+      path.open { |source| Ynl::Family.generate(source, generated) }
+      attribute_set = Ynl::Family.build(path)::AttributeSets::Attrs
+
+      expect(generated.string).to include(
+        'Requests may set only flags from {Flags::FlagName}.',
+      )
+
+      attributes = attribute_set.build_instance({ masked_value: 0x80000000 })
+      encoder = Nl::Encoder.new
+      attributes.encode(encoder)
+      expect(attribute_set.decode(Nl::Decoder.new(encoder.buffer)).masked_value).to eq(0x80000000)
     end
 
     it 'exposes enums and flags as namespaced constants' do

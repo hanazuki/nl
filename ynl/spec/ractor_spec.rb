@@ -24,7 +24,7 @@ RSpec.describe 'Ractor compatibility of generated families', fork: true do
     end)
   end
 
-  context 'with checked structured attributes' do
+  context 'with structured attributes' do
     let(:family) { Ynl::Family.build(File.join(__dir__, 'fixtures/fixed_struct_members.yaml')) }
 
     it 'makes every generated constant shareable' do
@@ -86,42 +86,11 @@ RSpec.describe 'Ractor compatibility of generated families', fork: true do
       expect(family).to have_shareable_constants
     end
 
-    it 'encodes and decodes a valid checked attribute' do
-      attributes = attribute_set_class.build_instance({ payload: 'abcd' })
-      bytes = ractor_value(Ractor.new(attributes) do |value|
-        encoder = Nl::Encoder.new
-        value.encode(encoder)
-        encoder.buffer.get_string
-      end)
-      decoded = ractor_value(Ractor.new(attribute_set_class, bytes) do |klass, wire|
-        klass.decode(Nl::Decoder.new(IO::Buffer.for(wire)))
-      end)
-
-      expect(decoded.payload).to eq('abcd')
-    end
-
-    it 'rejects an invalid attribute when encoding inside the Ractor' do
+    it 'round-trips a payload beyond the documented length limit' do
       attributes = attribute_set_class.build_instance({ payload: 'abcde' })
-      error = ractor_value(Ractor.new(attributes) do |value|
-        value.encode(Nl::Encoder.new)
-      rescue ArgumentError => caught
-        caught
-      end)
+      decoded = decode_message(attribute_set_class, encode_message(attributes))
 
-      expect(error).to be_an(ArgumentError)
-      expect(error.message).to eq('Value "abcde" is longer than maximum length 4')
-    end
-
-    it 'rejects an invalid attribute when decoding inside the Ractor' do
-      invalid = [9, attribute_set_class.by_name(:payload).id].pack('S S') + "abcde\0\0\0"
-      error = ractor_value(Ractor.new(attribute_set_class, invalid) do |klass, wire|
-        klass.decode(Nl::Decoder.new(IO::Buffer.for(wire)))
-      rescue ArgumentError => caught
-        caught
-      end)
-
-      expect(error).to be_an(ArgumentError)
-      expect(error.message).to eq('Value "abcde" is longer than maximum length 4')
+      expect(decoded.payload).to eq('abcde')
     end
   end
 end

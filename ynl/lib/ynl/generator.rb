@@ -205,7 +205,7 @@ module Ynl
                 attr_set.attributes.each do |attribute|
                   next if attribute.type.is_a?(Types::Pad)
 
-                  emit_comment(attribute_doc(attribute))
+                  emit_comment(attribute_doc(attribute, include_checks: true))
                   emit_rbs_comment('return: ' + attribute_rbs_type(attribute))
                   emit_yard_return(attribute_yard_type(attribute))
                   expression = "self[#{attribute.name.as_variable_name.as_symbol_literal}]"
@@ -241,7 +241,7 @@ module Ynl
                     slot = @local_selectors.fetch(attr_set).index(attr.name)
                     definition = "::Nl::AttributeSet::Definition.new(" \
                       "id: #{attr.value}, name: #{attr.name.as_variable_name.as_symbol_literal}, " \
-                      "datatype: #{to_datatype(attr.type, attr.checks, owner: attr_set)}, " \
+                      "datatype: #{to_datatype(attr.type, owner: attr_set)}, " \
                       "multi: #{attr.multi?}, order: #{@attribute_orders.fetch(attr_set).fetch(attr)}, " \
                       "selector_slot: #{slot.inspect})"
                     write("definitions[#{attr.value}] = #{definition}")
@@ -883,16 +883,41 @@ module Ynl
       attribute.multi? ? "Array<#{type}>" : type
     end
 
-    private def attribute_doc(attribute)
-      return attribute.doc unless attribute.enum
-
-      definition = "{#{attribute_value_definition(attribute)}}"
-      value_doc = if attribute.enum_as_flags || attribute.enum.is_a?(Models::Flags)
-        "Known flags are defined in #{definition}."
-      else
-        "Known enum values are defined in #{definition}."
+    private def attribute_doc(attribute, include_checks: false)
+      parts = [attribute.doc]
+      if attribute.enum
+        definition = "{#{attribute_value_definition(attribute)}}"
+        parts << if attribute.enum_as_flags || attribute.enum.is_a?(Models::Flags)
+          "Known flags are defined in #{definition}."
+        else
+          "Known enum values are defined in #{definition}."
+        end
       end
-      [attribute.doc, value_doc].compact.reject(&:empty?).join("\n\n")
+      if include_checks && attribute.checks&.any?
+        parts << attribute.checks.map { check_doc(it) }.join("\n")
+      end
+      parts.compact.reject(&:empty?).join("\n\n")
+    end
+
+    private def check_doc(check)
+      description = case check.operation
+      when 'flags-mask'
+        return "Requests may set only flags from {Flags::#{check.value.name.as_class_name}}."
+      when 'max' then 'Request value is at most %s.'
+      when 'min' then 'Request value is at least %s.'
+      when 'max-len' then 'Request length is at most %s bytes.'
+      when 'min-len' then 'Request length is at least %s bytes.'
+      when 'exact-len' then 'Request length is exactly %s bytes.'
+      else
+        raise ArgumentError, "Unsupported check operation: #{check.operation.inspect}"
+      end
+
+      value = check.value
+      if value.is_a?(Models::Const)
+        description % "`#{value.value.inspect}` ({Constants::#{value.name.as_const_name}})"
+      else
+        description % "`#{value}`"
+      end
     end
 
     private def attribute_value_definition(attribute)
@@ -998,7 +1023,7 @@ module Ynl
           'args',
           param.name.as_variable_name,
           parameter_yard_type(param),
-          param.is_a?(Models::AttributeSet::Attribute) ? attribute_doc(param) : param.doc,
+          param.is_a?(Models::AttributeSet::Attribute) ? attribute_doc(param, include_checks: true) : param.doc,
           indentation:,
         )
       end
@@ -1248,8 +1273,8 @@ module Ynl
       values.first
     end
 
-    private def to_datatype(type, checks, owner: nil)
-      datatype = case type
+    private def to_datatype(type, owner: nil)
+      case type
       when Types::Pad
         "::Nl::DataTypes::Pad.new(#{type.length})"
       when Types::Flag
@@ -1272,7 +1297,7 @@ module Ynl
           "::Nl::DataTypes::Binary.new"
         end
       when Types::PackedArray
-        "::Nl::DataTypes::PackedArray.new(#{to_datatype(type.sub_type, nil)})"
+        "::Nl::DataTypes::PackedArray.new(#{to_datatype(type.sub_type)})"
       when Types::NestedAttributes
         bindings = selector_bindings_literal(owner, type.attribute_set)
         "::Nl::DataTypes::NestedAttributes.new(AttributeSets::#{type.attribute_set.name.as_class_name}, selector_bindings: #{bindings})"
@@ -1280,7 +1305,7 @@ module Ynl
         bindings = selector_bindings_literal(owner, type.attribute_set)
         "::Nl::DataTypes::NestTypeValue.new(AttributeSets::#{type.attribute_set.name.as_class_name}, #{type.type_values.length}, selector_bindings: #{bindings})"
       when Types::IndexedArray
-        "::Nl::DataTypes::IndexedArray.new(#{to_datatype(type.sub_type, nil, owner:)})"
+        "::Nl::DataTypes::IndexedArray.new(#{to_datatype(type.sub_type, owner:)})"
       when Types::SubMessage
         selector = selector_source_literal(owner, type.selector)
         formats = type.sub_message.formats.map do |format|
@@ -1293,20 +1318,6 @@ module Ynl
         "::Nl::DataTypes::SubMessage.new(#{selector}, {#{formats.join(', ')}})"
       else
         raise "Unknown type: #{type.class}"
-      end
-
-      return datatype if !checks || checks.empty?
-
-      case type
-      when Types::Scalar, Types::String
-        "::Nl::DataTypes::Checked.new(#{datatype}, check: #{to_checks(checks)})"
-      when Types::Binary
-        wrapper = type.struct ? 'CheckedPayload' : 'Checked'
-        "::Nl::DataTypes::#{wrapper}.new(#{datatype}, check: #{to_checks(checks)})"
-      when Types::PackedArray
-        "::Nl::DataTypes::CheckedPayload.new(#{datatype}, check: #{to_checks(checks)})"
-      else
-        datatype
       end
     end
 
@@ -1360,43 +1371,8 @@ module Ynl
       elsif type.is_a?(Types::Binary)
         "::Nl::DataTypes::Binary.new(length: #{type.length})"
       else
-        to_datatype(type, nil)
+        to_datatype(type)
       end
-    end
-
-    private def to_checks(checks)
-      body = "{ #{checks.map { to_check(it) }.join('; ')} }"
-      "nil.instance_exec { -> #{body} }"
-    end
-
-    private def to_check(check)
-      value = case check.value
-      when Models::Const
-        "Constants::#{check.value.name.as_const_name}"
-      else
-        integer_literal(check.value)
-      end
-
-      comparison, description = case check.operation
-      when 'max'
-        ["it <= #{value}", "greater than maximum #{check_message_value(check, value)}"]
-      when 'min'
-        ["it >= #{value}", "less than minimum #{check_message_value(check, value)}"]
-      when 'min-len'
-        ["it.bytesize >= #{value}", "shorter than minimum length #{check_message_value(check, value)}"]
-      when 'max-len'
-        ["it.bytesize <= #{value}", "longer than maximum length #{check_message_value(check, value)}"]
-      when 'exact-len'
-        ["it.bytesize == #{value}", "not equal to length #{check_message_value(check, value)}"]
-      else
-        raise "Unknown check: #{check.operation}"
-      end
-
-      %Q{raise ArgumentError, "Value \#{it.inspect} is #{description}" unless #{comparison}}
-    end
-
-    private def check_message_value(check, value)
-      check.value.is_a?(Models::Const) ? "\#{#{value}}" : value
     end
 
     private def const_value_literal(value)
@@ -1408,14 +1384,6 @@ module Ynl
       else
         raise ParseError, "YNL constant value must be a string or an integer, got #{value.class}"
       end
-    end
-
-    private def integer_literal(value)
-      unless value.is_a?(Integer)
-        raise ParseError, "YNL check value must be an integer, got #{value.class}"
-      end
-
-      value.to_s
     end
 
     private def mcast_group_value_literal(value)
